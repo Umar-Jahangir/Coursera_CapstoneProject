@@ -1,0 +1,73 @@
+name: accountops
+services:
+  accounts-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: accounts
+      POSTGRES_USER: accountops
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate POSTGRES_PASSWORD}
+    volumes: ["accounts-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U accountops -d accounts]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  audit-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: audit
+      POSTGRES_USER: accountops
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate POSTGRES_PASSWORD}
+    volumes: ["audit-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U accountops -d audit]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  accounts:
+    build: .
+    image: accountops:local
+    environment:
+      ACCOUNT_DB: postgresql+psycopg://accountops:${POSTGRES_PASSWORD:?Generate POSTGRES_PASSWORD}@accounts-db/accounts
+      AUDIT_URL: http://audit:8080
+      AUDIT_KEY: ${AUDIT_KEY:?Generate AUDIT_KEY}
+    depends_on:
+      accounts-db: {condition: service_healthy}
+      audit: {condition: service_healthy}
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck: &health
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready', timeout=2)"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+  audit:
+    build: .
+    image: accountops:local
+    command: [uvicorn, "backend.audit:app_factory", --factory, --host, "0.0.0.0", --port, "8080"]
+    environment:
+      AUDIT_DB: postgresql+psycopg://accountops:${POSTGRES_PASSWORD:?Generate POSTGRES_PASSWORD}@audit-db/audit
+      AUDIT_KEY: ${AUDIT_KEY:?Generate AUDIT_KEY}
+    depends_on:
+      audit-db: {condition: service_healthy}
+    healthcheck: *health
+    security_opt: ["no-new-privileges:true"]
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports: ["127.0.0.1:9090:9090"]
+    volumes: ["./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "prometheus-data:/prometheus"]
+  grafana:
+    image: grafana/grafana:12.3.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Generate GRAFANA_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ./monitoring/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+volumes:
+  accounts-data:
+  audit-data:
+  prometheus-data:
+  grafana-data:

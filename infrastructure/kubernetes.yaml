@@ -1,0 +1,188 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: accountops
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: accountops
+  namespace: accountops
+data:
+  ACCOUNT_DB: sqlite:////data/accounts.db
+  AUDIT_DB: sqlite:////data/audit.db
+  AUDIT_URL: http://audit:8080
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: accounts-data
+  namespace: accountops
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: accounts
+  namespace: accountops
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: accounts
+  template:
+    metadata:
+      labels:
+        app: accounts
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: accounts
+          image: accountops:local
+          imagePullPolicy: Never
+          command: [uvicorn, "backend.account:app_factory", --factory, --host, 0.0.0.0, --port, "8080"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: ACCOUNT_DB
+              valueFrom: {configMapKeyRef: {name: accountops, key: ACCOUNT_DB}}
+            - name: AUDIT_URL
+              valueFrom: {configMapKeyRef: {name: accountops, key: AUDIT_URL}}
+            - name: AUDIT_KEY
+              valueFrom: {secretKeyRef: {name: accountops-audit, key: AUDIT_KEY}}
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 4
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            failureThreshold: 15
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: accounts-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: accounts
+  namespace: accountops
+spec:
+  selector:
+    app: accounts
+  ports:
+    - port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: audit-data
+  namespace: accountops
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: audit
+  namespace: accountops
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: audit
+  template:
+    metadata:
+      labels:
+        app: audit
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: audit
+          image: accountops:local
+          imagePullPolicy: Never
+          command: [uvicorn, "backend.audit:app_factory", --factory, --host, 0.0.0.0, --port, "8080"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: AUDIT_DB
+              valueFrom: {configMapKeyRef: {name: accountops, key: AUDIT_DB}}
+            - name: AUDIT_URL
+              valueFrom: {configMapKeyRef: {name: accountops, key: AUDIT_URL}}
+            - name: AUDIT_KEY
+              valueFrom: {secretKeyRef: {name: accountops-audit, key: AUDIT_KEY}}
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 4
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            failureThreshold: 15
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: audit-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: audit
+  namespace: accountops
+spec:
+  selector:
+    app: audit
+  ports:
+    - port: 8080
+      targetPort: http

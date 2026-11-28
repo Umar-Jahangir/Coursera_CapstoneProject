@@ -1,0 +1,18 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: accountops-verify
+  namespace: accountops
+spec:
+  tasks:
+    - name: smoke
+      taskSpec:
+        steps:
+          - name: verify-health
+            image: curlimages/curl:8.16.0
+            script: |
+              #!/bin/sh
+              set -eu
+              curl -fsS http://accounts:8080/health
+              curl -fsS http://accounts:8080/ready
+              curl -fsS http://accounts:8080/openapi.json >/dev/null

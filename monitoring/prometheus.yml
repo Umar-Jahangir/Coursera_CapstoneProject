@@ -1,0 +1,6 @@
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: accountops
+    static_configs:
+      - targets: ["accounts:8080", "audit:8080"]

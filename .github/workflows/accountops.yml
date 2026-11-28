@@ -1,0 +1,31 @@
+name: AccountOps CI and local deployment verification
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies and security tools
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install bandit pip-audit -r requirements-dev.txt
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          npm --prefix frontend ci --no-audit --no-fund
+          cd frontend
+          npx playwright install --with-deps chromium
+      - uses: aquasecurity/setup-trivy@v0.2.3
+      - name: Run release verification
+        run: scripts/pipeline.sh --full
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: accountops-quality-evidence
+          path: .runtime/coverage.json
